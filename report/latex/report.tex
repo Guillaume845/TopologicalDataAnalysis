@@ -1,0 +1,201 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage[margin=2.5cm]{geometry}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{caption}
+\usepackage{subcaption}
+\usepackage{hyperref}
+\graphicspath{{figures/}}
+
+\newcommand{\Z}{\mathbb{Z}}
+\newcommand{\low}{\operatorname{low}}
+
+\title{Topological Persistence: Computing Barcodes}
+\author{Mounir LBATH \and Guillaume HENROTTE}
+\date{October 2026}
+
+\begin{document}
+\maketitle
+
+Note: the work was started together with Elouan NASSIH during the course hours, then finished
+separately by him and us (so the beginning of the code should be similar but the report and the
+end not).
+
+\section*{Code structure and usage}
+The code is a Jupyter notebook: to run it, open it and run all the cells in order. It only uses Python's
+standard library, plus matplotlib for the plots. The filtrations of Q5 are directly in the notebook.
+
+\section{Boundary matrix}
+\subsection*{Q1}
+We chose to represent the matrix $B$ sparsely: each column is stored as the list of its nonzero indices
+(since we work over $\Z_2$, all nonzero entries are equal to 1). Keeping the lists sorted gives access in
+constant time to the pivot of a column, $\low(j)$, which is its last element.
+
+The memory used is $O(m\,d)$ where $d$ is the maximal dimension of a simplex, instead of $O(m^2)$
+for a dense matrix.
+
+The simplices are sorted by lexicographical order on $(\dim, f)$.
+
+To build $B$, a dictionary maps each simplex (sorted tuple of vertex IDs) to its index in the list
+of simplices; the faces of a simplex are obtained by removing one vertex at a time. Sorting costs
+$O(m \log m)$ and building $B$ costs $O(m d^2)$.
+
+\section{Reduction}
+\subsection*{Q2 \& Q3}
+We process the columns from left to right. While there is a column $j' < j$ with $\low(j') = \low(j)$,
+column $j'$ is added to column $j$. At the end, all nonzero columns have distinct pivots, and the
+persistence pairs are the $(\low(j), j)$ and the $(j, +\infty)$ for each empty column $j$ that is the pivot of no column.
+
+\paragraph{Complexity} The pivot of a column is its last element so it can be accessed in $O(1)$, and the table
+\texttt{pivots\_inv} gives in $O(1)$ the column $j'$ that already has this pivot, if any. Adding two columns
+is a merge with two pointers, which keeps the output sorted and costs $O(|a| + |b|)$. A column of a
+$(k+1)$-simplex only receives other $(k+1)$-columns, so its entries stay in the rows of the $k$-simplices
+and its length is at most $m_k$, so an addition costs $O(m_k)$. Each addition makes $\low(j)$ strictly
+decrease, so column $j$ receives at most $m_k$ additions. Each column therefore costs $O(m_k^2)$, and the
+reduction costs $O(m p^2)$ where $p = \max(m_k)$, which gives $O(m^3)$ in the worst case. If the matrix
+remains sparse throughout, i.e.\ every column keeps $O(1)$ entries and receives $O(1)$ additions during
+the reduction, each column costs $O(1)$ and the reduction costs $O(m)$.
+
+\paragraph{Twist} To speed up the reduction beyond what was asked, we looked into the literature and
+implemented the twist optimization~\cite{chen2011}. Since the simplices are sorted by dimension, the boundary
+matrix is made of blocks: the columns of the $(k+1)$-simplices only have nonzero entries in the rows
+of the $k$-simplices. We process these blocks from right to left, i.e.\ by decreasing dimension, and
+inside each block we reduce the columns from left to right as before. Whenever a column $j$ of the
+$(k+1)$-block ends with pivot $p$, simplex $p$ is a $k$-simplex that creates a feature, so its own column,
+which lies in the $k$-block on the left, is known to reduce to zero. We therefore set it to zero directly
+instead of reducing it. When we reach the $k$-block, many of its columns are already zero, which
+saves many column additions without changing the worst-case bound.
+
+\section{Experiments}
+\subsection*{Q5}
+The $d$-ball is the full $d$-simplex, i.e.\ all nonempty subsets of $\{1, \dots, d+1\}$, and the $d$-sphere is
+its boundary, i.e.\ all proper nonempty subsets of $\{1, \dots, d+2\}$. In both cases, each simplex has
+filtration value $\dim + 1$.
+
+The Moebius band, the torus, the Klein bottle and the projective plane are obtained from a $3\times3$
+grid of squares, each split into two triangles, with the opposite edges glued as shown in Figure~\ref{fig:triangulations}.
+In the projective plane, the diagonal of the bottom-right square is flipped to avoid creating an edge
+twice. We decided for each simplex to have filtration value equal to its dimension.
+
+\begin{figure}[h]
+  \centering
+  \begin{subfigure}{0.23\linewidth}\includegraphics[width=\linewidth]{triangulation_moebius}\caption{Moebius band}\end{subfigure}\hfill
+  \begin{subfigure}{0.23\linewidth}\includegraphics[width=\linewidth]{triangulation_torus}\caption{Torus}\end{subfigure}\hfill
+  \begin{subfigure}{0.23\linewidth}\includegraphics[width=\linewidth]{triangulation_klein}\caption{Klein bottle}\end{subfigure}\hfill
+  \begin{subfigure}{0.23\linewidth}\includegraphics[width=\linewidth]{triangulation_projective}\caption{Projective plane}\end{subfigure}
+  \caption{Triangulations of the four surfaces.}
+  \label{fig:triangulations}
+\end{figure}
+
+The corresponding lists of triangles are in the notebook.
+
+\subsection*{Q6}
+Figures~\ref{fig:surfaces} and~\ref{fig:spheres} show the barcodes computed by our code (blue: dimension 0, orange: dimension 1,
+green: dimension 2, and so on). Bars that reach the right edge of a plot are infinite. The infinite
+bars give the Betti numbers of the final complex, which we compare with the known homology over
+$\Z_2$ in Table~\ref{tab:betti}. All results match. Note that the coefficients matter: over $\mathbb{Q}$, the Klein bottle would
+have Betti numbers $(1, 1, 0)$ and the projective plane $(1, 0, 0)$; over $\Z_2$, the $\Z/2$ torsion of their
+integral $H_1$ adds one class in dimension 1 and one in dimension 2 (universal coefficient theorem),
+which is why $\beta_2 = 1$ for both. The finite bars all have length 1: they correspond to pairs between
+simplices of consecutive dimensions, since all simplices of a given dimension appear at the same
+time.
+
+\begin{table}[h]
+  \centering
+  \begin{tabular}{lccc}
+    \toprule
+    Space & $\beta_0$ & $\beta_1$ & $\beta_2$ \\
+    \midrule
+    Moebius band & 1 & 1 & 0 \\
+    Torus & 1 & 2 & 1 \\
+    Klein bottle & 1 & 2 & 1 \\
+    Projective plane & 1 & 1 & 1 \\
+    $d$-sphere & \multicolumn{3}{c}{$\beta_0 = \beta_d = 1$, others 0} \\
+    $d$-ball & \multicolumn{3}{c}{$\beta_0 = 1$, others 0} \\
+    \bottomrule
+  \end{tabular}
+  \caption{Betti numbers over $\Z_2$, read from the infinite bars; they match the known homology of
+  each space.}
+  \label{tab:betti}
+\end{table}
+
+\begin{figure}[h]
+  \centering
+  \includegraphics[width=0.55\linewidth]{barcodes_surfaces}
+  \caption{Barcodes of the four surfaces.}
+  \label{fig:surfaces}
+\end{figure}
+
+\begin{figure}[h]
+  \centering
+  \includegraphics[width=\linewidth]{barcodes_spheres_balls}
+  \caption{Barcodes of the $d$-spheres and $d$-balls for $d \in \{1, 2, 3, 10\}$.}
+  \label{fig:spheres}
+\end{figure}
+
+\subsection*{Q7}
+\begin{table}[h]
+  \centering
+  \begin{tabular}{lrr}
+    \toprule
+    Filtration & $m$ & time (s) \\
+    \midrule
+    A & 428\,643 & 31.76 \\
+    B & 108\,161 & 1.07 \\
+    C & 180\,347 & 13.46 \\
+    D & 2\,716\,431 & 1220.82 \\
+    \bottomrule
+  \end{tabular}
+  \caption{Total running times with \texttt{reduce\_twist}.}
+\end{table}
+
+\begin{figure}[h]
+  \centering
+  \includegraphics[width=0.6\linewidth]{timing}
+  \caption{Running time against $m$ (log-log scale) with a least-squares fit.}
+  \label{fig:timing}
+\end{figure}
+
+The times are far below the $O(m^3)$ worst case. A least-squares fit of $\log t$ against $\log m$ (Figure~\ref{fig:timing})
+gives a slope of 2.01 ($R^2 = 0.95$): on these filtrations, the time grows roughly like $m^2$, between the
+best case $O(m)$ and the worst case $O(m^3)$. Since the four filtrations come from different data, this
+is only an indication, not a measured growth rate.
+
+\subsection*{Q8}
+The barcodes do not characterize the underlying spaces: they only give the 3 first Betti numbers at
+each scale. We can therefore only propose the simplest spaces compatible with the long bars. The
+barcodes only show $H_0$, $H_1$ and $H_2$, so we assume there is no significant feature in dimension 3 or
+more. We keep only the long bars and consider the short ones as noise (Figure~\ref{fig:filtrations}).
+
+\textbf{A} (log scale): the only long bar besides the infinite $H_0$ bar is in $H_2$, so the Betti numbers are
+$(1, 0, 1)$: a \textbf{2-sphere}.
+
+\textbf{B}: at small scale, the Betti numbers are $(1, 5, 8)$ (5 loops and 8 small cavities). Once the loops
+disappear, a single large cavity appears, so at large scale the data looks like a \textbf{2-sphere}.
+
+\textbf{C}: Betti numbers $(1, 2, 1)$ on $[0, 1)$, then $(1, 1, 0)$ until 9: a \textbf{torus}, whose tube fills up first and
+whose central hole closes last.
+
+\textbf{D} (log scale): same pattern as C, $(1, 2, 1)$ then $(1, 1, 0)$: a \textbf{torus} with a thinner tube.
+
+Over $\Z_2$, the torus and the Klein bottle have the same Betti numbers, so C and D could also be
+Klein bottles; coefficients in $\Z_3$ would distinguish them.
+
+\begin{figure}[h]
+  \centering
+  \includegraphics[width=\linewidth]{barcodes_filtrations}
+  \caption{Barcodes of the four filtrations. In each dimension, only the infinite bars and the 15 most
+  persistent finite bars are drawn (on a log scale, the 15 with the largest death/birth ratio); the
+  thousands of other bars are too short to be seen.}
+  \label{fig:filtrations}
+\end{figure}
+
+\begin{thebibliography}{1}
+\bibitem{chen2011} C.~Chen and M.~Kerber. Persistent homology computation with a twist. In \emph{Proceedings of the
+27th European Workshop on Computational Geometry (EuroCG)}, pages 197-200, 2011.
+\end{thebibliography}
+
+\end{document}

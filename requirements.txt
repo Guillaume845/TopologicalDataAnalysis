@@ -1,0 +1,14 @@
+numpy>=1.26
+scipy>=1.11
+matplotlib>=3.8
+pillow>=10
+scikit-learn>=1.4
+gudhi>=3.9
+pytest>=8
+jupyter
+plotly
+# only for notebooks/topological_autoencoder.ipynb (needs Python 3.11 or older)
+# torch
+# torchvision
+# torch-topological
+# umap-learn
