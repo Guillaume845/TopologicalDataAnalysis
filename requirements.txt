@@ -7,8 +7,8 @@ gudhi>=3.9
 pytest>=8
 jupyter
 plotly
+torch
 # only for notebooks/topological_autoencoder.ipynb (needs Python 3.11 or older)
-# torch
 # torchvision
 # torch-topological
 # umap-learn

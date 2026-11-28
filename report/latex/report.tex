@@ -2,7 +2,7 @@
 \usepackage[utf8]{inputenc}
 \usepackage[T1]{fontenc}
 \usepackage[margin=2.5cm]{geometry}
-\usepackage{amsmath,amssymb}
+\usepackage{amsmath,amssymb,amsthm}
 \usepackage{graphicx}
 \usepackage{booktabs}
 \usepackage{caption}
@@ -10,75 +10,153 @@
 \usepackage{hyperref}
 \graphicspath{{figures/}}
 
+\newtheorem{theorem}{Theorem}
+\newtheorem{proposition}[theorem]{Proposition}
+\newtheorem{lemma}[theorem]{Lemma}
+\theoremstyle{definition}
+\newtheorem{definition}[theorem]{Definition}
+\theoremstyle{remark}
+\newtheorem{remark}[theorem]{Remark}
+
 \newcommand{\Z}{\mathbb{Z}}
+\newcommand{\F}{\mathbb{F}}
 \newcommand{\low}{\operatorname{low}}
 
-\title{Topological Persistence: Computing Barcodes}
-\author{Mounir LBATH \and Guillaume HENROTTE}
-\date{October 2026}
+\title{Persistence Barcodes from Scratch:\\ Reduction, Coefficients and a Topological Loss}
+\author{Mounir Lbath \and Guillaume Henrotte\thanks{Sections~\ref{sec:coefficients} and~\ref{sec:loss} were added later by G.~Henrotte.}}
+\date{November 2026}
 
 \begin{document}
 \maketitle
 
-Note: the work was started together with Elouan NASSIH during the course hours, then finished
-separately by him and us (so the beginning of the code should be similar but the report and the
-end not).
+\begin{abstract}
+We compute persistence barcodes of filtered simplicial complexes with a sparse boundary matrix and
+the standard column reduction, sped up by the twist of Chen and Kerber. We prove the facts the
+implementation relies on (the order of the simplices, termination, complexity, correctness of the
+twist), check the code on spaces with known homology, and use it to identify the shape of four
+unknown filtrations. Changing the coefficient field from $\Z/2$ to $\Z/3$ settles one question that
+$\Z/2$ leaves open: one of these filtrations is a torus and not a Klein bottle. Finally, the
+0-dimensional persistence of a Rips filtration is used as a differentiable loss for an autoencoder.
+The code is written in Python with no TDA library.
+\end{abstract}
 
-\section*{Code structure and usage}
-The code is a Jupyter notebook: to run it, open it and run all the cells in order. It only uses Python's
-standard library, plus matplotlib for the plots. The filtrations of Q5 are directly in the notebook.
+\section{Setting}
 
-\section{Boundary matrix}
-\subsection*{Q1}
-We chose to represent the matrix $B$ sparsely: each column is stored as the list of its nonzero indices
-(since we work over $\Z_2$, all nonzero entries are equal to 1). Keeping the lists sorted gives access in
-constant time to the pivot of a column, $\low(j)$, which is its last element.
+\begin{definition}
+A \emph{filtered simplicial complex} is a finite simplicial complex $K$ with a function $f : K \to \mathbb{R}$
+such that $f(\sigma) \le f(\tau)$ whenever $\sigma$ is a face of $\tau$. Its sublevel sets
+$K_t = f^{-1}(]-\infty, t])$ are subcomplexes, and the inclusions $K_s \subseteq K_t$ give, for each $k$
+and each field $\F$, a persistence module $t \mapsto H_k(K_t; \F)$.
+\end{definition}
 
-The memory used is $O(m\,d)$ where $d$ is the maximal dimension of a simplex, instead of $O(m^2)$
-for a dense matrix.
+\begin{definition}
+A total order $\sigma_1, \dots, \sigma_m$ of the simplices is \emph{compatible} with $f$ if every prefix
+$\{\sigma_1, \dots, \sigma_i\}$ is a subcomplex and $f$ is non-decreasing along the order. The
+\emph{boundary matrix} $B \in \F^{m \times m}$ has $B_{ij} = (-1)^l$ if $\sigma_i$ is the face of $\sigma_j$
+obtained by removing its $l$-th vertex, and $0$ otherwise. Over $\Z/2$ the signs disappear.
+For a nonzero column $j$ of a matrix $R$, $\low(j)$ is the largest row index $i$ with $R_{ij} \ne 0$.
+$R$ is \emph{reduced} if the nonzero columns have distinct lows.
+\end{definition}
 
-The simplices are sorted by lexicographical order on $(\dim, f)$.
+\begin{theorem}[Pairing, {\cite{zomorodian2005, edelsbrunner2010}}]\label{thm:pairing}
+Let $R = BV$ be reduced, with $V$ upper triangular and invertible. Each nonzero column $j$ gives the
+interval $[f(\sigma_{\low(j)}), f(\sigma_j))$ in dimension $\dim \sigma_{\low(j)}$, and each zero column
+$j$ that is the low of no column gives $[f(\sigma_j), +\infty)$ in dimension $\dim \sigma_j$. These
+intervals (without the empty ones) form the barcode of the persistence module, and the pairs
+$(\low(j), j)$ do not depend on the choice of $R$.
+\end{theorem}
 
-To build $B$, a dictionary maps each simplex (sorted tuple of vertex IDs) to its index in the list
-of simplices; the faces of a simplex are obtained by removing one vertex at a time. Sorting costs
-$O(m \log m)$ and building $B$ costs $O(m d^2)$.
+The rest of this note is about computing such an $R$ efficiently, and about what the result tells us.
+
+\section{Data structure}
+
+The matrix $B$ is stored sparsely: each column is the sorted list of the indices of its nonzero
+entries (over $\Z/2$, all of them equal 1), so that $\low(j)$ is the last element. Each simplex,
+stored as the sorted tuple of its vertices, is mapped to its index by a dictionary, and the faces of a
+simplex are obtained by removing one vertex at a time.
+
+\begin{proposition}
+Let $d$ be the largest dimension of a simplex. Sorting the simplices and building $B$ cost
+$O(m \log m + m d^2)$ and $B$ takes $O(m d)$ memory, instead of $O(m^2)$ for a dense matrix.
+\end{proposition}
+
+\begin{proof}
+A $k$-simplex has $k+1$ faces, each obtained by copying a tuple of length $k$ and looked up in the
+dictionary in $O(k)$ expected time, hence $O(d^2)$ per column; a column has at most $d+1$ entries.
+\end{proof}
+
+We sort the simplices by $(\dim, f)$ rather than by $f$. This is convenient (all the simplices of a
+dimension are contiguous, which the twist below uses) and it does not change the result.
+
+\begin{proposition}\label{prop:order}
+Every prefix of the order by $(\dim \sigma, f(\sigma))$ is a subcomplex, and the reduction returns the
+same persistence pairs as for the order by $(f(\sigma), \dim \sigma)$, which is compatible with $f$.
+\end{proposition}
+
+\begin{proof}
+A face has a smaller dimension, so it comes first: prefixes are subcomplexes. In both orders, the
+column of a $(k+1)$-simplex only has entries in rows of $k$-simplices, so $B$ is made of blocks, one
+per dimension. The reduction of a column only adds columns with the same low, hence columns of the
+same block. Inside a block, the columns are in the same relative order (by $f$, ties broken the same
+way), and so are the rows of the $k$-simplices. The two reductions therefore perform the same
+additions and find the same lows, and Theorem~\ref{thm:pairing} reads the same values.
+\end{proof}
 
 \section{Reduction}
-\subsection*{Q2 \& Q3}
-We process the columns from left to right. While there is a column $j' < j$ with $\low(j') = \low(j)$,
-column $j'$ is added to column $j$. At the end, all nonzero columns have distinct pivots, and the
-persistence pairs are the $(\low(j), j)$ and the $(j, +\infty)$ for each empty column $j$ that is the pivot of no column.
 
-\paragraph{Complexity} The pivot of a column is its last element so it can be accessed in $O(1)$, and the table
-\texttt{pivots\_inv} gives in $O(1)$ the column $j'$ that already has this pivot, if any. Adding two columns
-is a merge with two pointers, which keeps the output sorted and costs $O(|a| + |b|)$. A column of a
-$(k+1)$-simplex only receives other $(k+1)$-columns, so its entries stay in the rows of the $k$-simplices
-and its length is at most $m_k$, so an addition costs $O(m_k)$. Each addition makes $\low(j)$ strictly
-decrease, so column $j$ receives at most $m_k$ additions. Each column therefore costs $O(m_k^2)$, and the
-reduction costs $O(m p^2)$ where $p = \max(m_k)$, which gives $O(m^3)$ in the worst case. If the matrix
-remains sparse throughout, i.e.\ every column keeps $O(1)$ entries and receives $O(1)$ additions during
-the reduction, each column costs $O(1)$ and the reduction costs $O(m)$.
+The standard algorithm processes the columns from left to right. While some column $j' < j$ has
+$\low(j') = \low(j)$, it adds column $j'$ to column $j$. A table maps each low to the column that
+owns it, so that $j'$ is found in $O(1)$. Over $\Z/2$, adding two sorted lists is their symmetric
+difference, computed by a merge in time $O(|a| + |b|)$, which keeps the result sorted.
 
-\paragraph{Twist} To speed up the reduction beyond what was asked, we looked into the literature and
-implemented the twist optimization~\cite{chen2011}. Since the simplices are sorted by dimension, the boundary
-matrix is made of blocks: the columns of the $(k+1)$-simplices only have nonzero entries in the rows
-of the $k$-simplices. We process these blocks from right to left, i.e.\ by decreasing dimension, and
-inside each block we reduce the columns from left to right as before. Whenever a column $j$ of the
-$(k+1)$-block ends with pivot $p$, simplex $p$ is a $k$-simplex that creates a feature, so its own column,
-which lies in the $k$-block on the left, is known to reduce to zero. We therefore set it to zero directly
-instead of reducing it. When we reach the $k$-block, many of its columns are already zero, which
-saves many column additions without changing the worst-case bound.
+\begin{proposition}\label{prop:complexity}
+Let $m_k$ be the number of $k$-simplices and $p = \max_k m_k$. The reduction terminates and costs
+$O(m p^2)$, hence $O(m^3)$ in the worst case. If every column keeps $O(1)$ entries and receives
+$O(1)$ additions, it costs $O(m)$.
+\end{proposition}
 
-\section{Experiments}
-\subsection*{Q5}
-The $d$-ball is the full $d$-simplex, i.e.\ all nonempty subsets of $\{1, \dots, d+1\}$, and the $d$-sphere is
-its boundary, i.e.\ all proper nonempty subsets of $\{1, \dots, d+2\}$. In both cases, each simplex has
-filtration value $\dim + 1$.
+\begin{proof}
+Let $j$ be the column of a $(k+1)$-simplex. Its entries are rows of $k$-simplices, so it has at most
+$m_k$ entries and an addition costs $O(m_k)$. Adding column $j'$ with the same low cancels that low,
+and the other entries of both columns are smaller, so $\low(j)$ strictly decreases among the $m_k$
+rows of the block. Column $j$ receives at most $m_k$ additions, costing $O(m_k^2) \subseteq O(p^2)$, and
+summing over the $m$ columns gives $O(m p^2)$.
+\end{proof}
 
-The Moebius band, the torus, the Klein bottle and the projective plane are obtained from a $3\times3$
-grid of squares, each split into two triangles, with the opposite edges glued as shown in Figure~\ref{fig:triangulations}.
-In the projective plane, the diagonal of the bottom-right square is flipped to avoid creating an edge
-twice. We decided for each simplex to have filtration value equal to its dimension.
+\paragraph{The twist.} We also implemented the optimization of Chen and Kerber~\cite{chen2011}.
+The blocks are processed by decreasing dimension, from right to left, and the columns inside a
+block from left to right as before. Whenever a column ends with low $i$, column $i$, which lies in
+the block on the left, is set to zero without being reduced.
+
+\begin{proposition}\label{prop:twist}
+If a reduced column $j$ has $\low(j) = i$, then the reduction of column $i$ gives zero. The twist
+therefore returns the same pairs as the standard algorithm.
+\end{proposition}
+
+\begin{proof}
+Write $\partial$ for the boundary map. The reduced column $R_j = \partial c$ is a sum of columns of $B$,
+so it is a boundary, hence a cycle, and its last simplex is $\sigma_i$: $R_j = \sigma_i + c'$ where the
+simplices of $c'$ come before $\sigma_i$. Then $0 = \partial R_j = \partial \sigma_i + \partial c'$, so
+$B_i = -\partial c'$ is a combination of the columns $B_l$, $l < i$. The reduction never changes the
+span of the first $i-1$ columns, so $B_i$ lies in the span of the reduced columns $R_l$, $l < i$, whose
+nonzero elements have distinct lows. A vector in such a span is brought to zero by the algorithm:
+its low is the low of some $R_l$, adding $R_l$ makes it smaller, and so on. Setting column $i$ to zero
+directly gives the same matrix, and Theorem~\ref{thm:pairing} the same pairs.
+\end{proof}
+
+When a block is reached, many of its columns are already zero. The worst case is unchanged, but
+on filtration B below the twist does 22\,968 column additions instead of 843\,838.
+
+\section{Experiments}\label{sec:experiments}
+
+\subsection{Spaces with known homology}
+
+The $d$-ball is the full $d$-simplex (all nonempty subsets of $\{1, \dots, d+1\}$) and the
+$d$-sphere is its boundary (the proper nonempty subsets of $\{1, \dots, d+2\}$), with $f = \dim + 1$.
+The Moebius band, the torus, the Klein bottle and the projective plane are obtained from a $3 \times 3$
+grid of squares, each split into two triangles, with opposite edges glued
+(Figure~\ref{fig:triangulations}); in the projective plane, the diagonal of the bottom-right square is
+flipped so that no edge is created twice. Here $f = \dim$.
 
 \begin{figure}[h]
   \centering
@@ -90,18 +168,26 @@ twice. We decided for each simplex to have filtration value equal to its dimensi
   \label{fig:triangulations}
 \end{figure}
 
-The corresponding lists of triangles are in the notebook.
+The infinite bars give the Betti numbers of the whole complex. The finite bars all have length 1:
+all simplices of a dimension appear at the same time, so a pair joins two consecutive dimensions.
+The expected values depend on the field.
 
-\subsection*{Q6}
-Figures~\ref{fig:surfaces} and~\ref{fig:spheres} show the barcodes computed by our code (blue: dimension 0, orange: dimension 1,
-green: dimension 2, and so on). Bars that reach the right edge of a plot are infinite. The infinite
-bars give the Betti numbers of the final complex, which we compare with the known homology over
-$\Z_2$ in Table~\ref{tab:betti}. All results match. Note that the coefficients matter: over $\mathbb{Q}$, the Klein bottle would
-have Betti numbers $(1, 1, 0)$ and the projective plane $(1, 0, 0)$; over $\Z_2$, the $\Z/2$ torsion of their
-integral $H_1$ adds one class in dimension 1 and one in dimension 2 (universal coefficient theorem),
-which is why $\beta_2 = 1$ for both. The finite bars all have length 1: they correspond to pairs between
-simplices of consecutive dimensions, since all simplices of a given dimension appear at the same
-time.
+\begin{proposition}\label{prop:betti}
+Over a field $\F$ of characteristic $p$, the Betti numbers $(\beta_0, \beta_1, \beta_2)$ are $(1, 1, 0)$ for the
+Moebius band and $(1, 2, 1)$ for the torus, whatever $p$. For the Klein bottle they are $(1, 2, 1)$ if
+$p = 2$ and $(1, 1, 0)$ otherwise; for the projective plane, $(1, 1, 1)$ if $p = 2$ and $(1, 0, 0)$ otherwise.
+\end{proposition}
+
+\begin{proof}
+By the universal coefficient theorem, $H_k(X; \F) \cong (H_k(X) \otimes \F) \oplus \operatorname{Tor}(H_{k-1}(X), \F)$.
+The integral homology is $H_1 = \Z$ for the Moebius band (it retracts onto a circle), $H_1 = \Z^2$,
+$H_2 = \Z$ for the torus, $H_1 = \Z \oplus \Z/2$, $H_2 = 0$ for the Klein bottle, and $H_1 = \Z/2$, $H_2 = 0$ for the
+projective plane. Now $\Z/2 \otimes \F$ and $\operatorname{Tor}(\Z/2, \F)$ are $\F$ if $p = 2$ and $0$ otherwise,
+which adds one class in dimensions 1 and 2 exactly when $p = 2$.
+\end{proof}
+
+All the barcodes computed over $\Z/2$ (Figures~\ref{fig:surfaces} and~\ref{fig:spheres}) match
+Proposition~\ref{prop:betti} and the homology of spheres and balls (Table~\ref{tab:betti}).
 
 \begin{table}[h]
   \centering
@@ -117,15 +203,15 @@ time.
     $d$-ball & \multicolumn{3}{c}{$\beta_0 = 1$, others 0} \\
     \bottomrule
   \end{tabular}
-  \caption{Betti numbers over $\Z_2$, read from the infinite bars; they match the known homology of
-  each space.}
+  \caption{Betti numbers over $\Z/2$ read from the infinite bars.}
   \label{tab:betti}
 \end{table}
 
 \begin{figure}[h]
   \centering
   \includegraphics[width=0.55\linewidth]{barcodes_surfaces}
-  \caption{Barcodes of the four surfaces.}
+  \caption{Barcodes of the four surfaces over $\Z/2$ (blue: $H_0$, orange: $H_1$, green: $H_2$). Bars that
+  reach the right edge are infinite.}
   \label{fig:surfaces}
 \end{figure}
 
@@ -136,7 +222,13 @@ time.
   \label{fig:spheres}
 \end{figure}
 
-\subsection*{Q7}
+\subsection{Running time}
+
+Table~\ref{tab:times} gives the running times on four filtrations A, B, C, D of unknown origin.
+They are far below the cubic bound of Proposition~\ref{prop:complexity}: a least-squares fit of
+$\log t$ against $\log m$ (Figure~\ref{fig:timing}) gives a slope of 2.01 ($R^2 = 0.95$). Since the four
+filtrations come from different data, this is an indication and not a growth rate.
+
 \begin{table}[h]
   \centering
   \begin{tabular}{lrr}
@@ -149,7 +241,8 @@ time.
     D & 2\,716\,431 & 1220.82 \\
     \bottomrule
   \end{tabular}
-  \caption{Total running times with \texttt{reduce\_twist}.}
+  \caption{Total running times with the twist.}
+  \label{tab:times}
 \end{table}
 
 \begin{figure}[h]
@@ -159,30 +252,24 @@ time.
   \label{fig:timing}
 \end{figure}
 
-The times are far below the $O(m^3)$ worst case. A least-squares fit of $\log t$ against $\log m$ (Figure~\ref{fig:timing})
-gives a slope of 2.01 ($R^2 = 0.95$): on these filtrations, the time grows roughly like $m^2$, between the
-best case $O(m)$ and the worst case $O(m^3)$. Since the four filtrations come from different data, this
-is only an indication, not a measured growth rate.
+\subsection{What are A, B, C and D?}
 
-\subsection*{Q8}
-The barcodes do not characterize the underlying spaces: they only give the 3 first Betti numbers at
-each scale. We can therefore only propose the simplest spaces compatible with the long bars. The
-barcodes only show $H_0$, $H_1$ and $H_2$, so we assume there is no significant feature in dimension 3 or
-more. We keep only the long bars and consider the short ones as noise (Figure~\ref{fig:filtrations}).
+A barcode does not determine a space: it gives the Betti numbers at each scale. We propose the
+simplest spaces compatible with the long bars, treat the short ones as noise, and assume nothing
+happens above dimension 2 (Figure~\ref{fig:filtrations}).
 
-\textbf{A} (log scale): the only long bar besides the infinite $H_0$ bar is in $H_2$, so the Betti numbers are
-$(1, 0, 1)$: a \textbf{2-sphere}.
-
-\textbf{B}: at small scale, the Betti numbers are $(1, 5, 8)$ (5 loops and 8 small cavities). Once the loops
-disappear, a single large cavity appears, so at large scale the data looks like a \textbf{2-sphere}.
-
-\textbf{C}: Betti numbers $(1, 2, 1)$ on $[0, 1)$, then $(1, 1, 0)$ until 9: a \textbf{torus}, whose tube fills up first and
+\begin{itemize}
+\item \textbf{A} (log scale): apart from the infinite $H_0$ bar, the only long bar is in $H_2$. The Betti
+numbers are $(1, 0, 1)$: a \textbf{2-sphere}.
+\item \textbf{B}: at small scale the Betti numbers are $(1, 5, 8)$, five loops and eight small cavities.
+Once they disappear a single large cavity appears, so at large scale B looks like a \textbf{2-sphere}.
+\item \textbf{C}: $(1, 2, 1)$ on $[0, 1)$, then $(1, 1, 0)$ until 9: a \textbf{torus} whose tube fills up first and
 whose central hole closes last.
+\item \textbf{D} (log scale): the same pattern, a \textbf{torus} with a thinner tube.
+\end{itemize}
 
-\textbf{D} (log scale): same pattern as C, $(1, 2, 1)$ then $(1, 1, 0)$: a \textbf{torus} with a thinner tube.
-
-Over $\Z_2$, the torus and the Klein bottle have the same Betti numbers, so C and D could also be
-Klein bottles; coefficients in $\Z_3$ would distinguish them.
+Over $\Z/2$, however, Proposition~\ref{prop:betti} says that a Klein bottle has the same Betti numbers
+as a torus. Section~\ref{sec:coefficients} removes this doubt for C.
 
 \begin{figure}[h]
   \centering
@@ -193,9 +280,106 @@ Klein bottles; coefficients in $\Z_3$ would distinguish them.
   \label{fig:filtrations}
 \end{figure}
 
-\begin{thebibliography}{1}
+\section{Other coefficients}\label{sec:coefficients}
+
+Nothing in Theorem~\ref{thm:pairing} or in the proofs above uses $\Z/2$. Over $\F = \Z/p$ with $p$ prime,
+a column becomes a dictionary from row indices to nonzero coefficients, $B$ carries the signs
+$(-1)^l$, and the column $j'$ with the same low is added with the factor
+\[
+  \lambda = -R_{\low(j), j}\, R_{\low(j), j'}^{-1}, \qquad R_{\low(j), j'}^{-1} = R_{\low(j), j'}^{\,p-2} \bmod p,
+\]
+the inverse coming from Fermat's little theorem. The twist is still valid, since the proof of
+Proposition~\ref{prop:twist} only uses linear algebra.
+
+Over $\Z/3$ the code finds $(1, 1, 0)$ for the Klein bottle and $(1, 0, 0)$ for the projective plane,
+as predicted by Proposition~\ref{prop:betti}. On filtration C, the barcode over $\Z/3$ is identical to
+the one over $\Z/2$: the $H_2$ bar on $[0.053, 1.004)$ and the two long $H_1$ bars are still there
+(Figure~\ref{fig:z3}). A Klein bottle would have lost the $H_2$ bar and one loop, so \textbf{C is a torus}.
+Filtration D has 2.7 million simplices, too many for the dictionary-based reduction in pure Python,
+and stays undecided.
+
+\begin{figure}[h]
+  \centering
+  \includegraphics[width=0.9\linewidth]{filtration_c_z2_z3}
+  \caption{Filtration C over $\Z/2$ and over $\Z/3$.}
+  \label{fig:z3}
+\end{figure}
+
+\section{A topological loss for neural networks}\label{sec:loss}
+
+\begin{definition}
+The \emph{Rips filtration} of a finite metric space $(X, d)$ contains every nonempty subset $\sigma$ of $X$, with
+$f(\sigma) = \max_{x, y \in \sigma} d(x, y)$.
+\end{definition}
+
+In dimension 0, the reduction is a classical algorithm.
+
+\begin{proposition}\label{prop:mst}
+In the Rips filtration, all 0-dimensional classes are born at 0, and the edges paired with a vertex
+are exactly the edges of a minimum spanning tree built by Kruskal's algorithm. The finite deaths
+of $H_0$ are the lengths of these $|X| - 1$ edges.
+\end{proposition}
+
+\begin{proof}
+The block of the edges only involves vertex rows, so by Proposition~\ref{prop:order} we can reduce
+the edges alone, in increasing order of length. The column of an edge $\{x, y\}$, reduced by the
+earlier edges, stays nonzero exactly when $x$ and $y$ are not yet connected by earlier edges: if they
+are, the path from $x$ to $y$ is a chain whose boundary is $x + y$, which cancels the column. If they
+are not, every earlier column is a sum of two vertices of the same component, so any combination of
+them has an even number of vertices in each component, while $x + y$ has one vertex in each of two
+components: the column cannot be cancelled. The nonzero columns are thus the edges that merge two components, which is Kruskal's
+rule.
+\end{proof}
+
+The code checks Proposition~\ref{prop:mst} against the matrix reduction on random point clouds. It
+matters for learning because of the following remark.
+
+\begin{remark}
+If the pairwise distances of the points are distinct, the order of the edges, hence the pairing, does
+not change under small perturbations. Each death is then the distance between two fixed points,
+which is a smooth function of the coordinates away from collisions. The barcode can be
+differentiated by computing the pairing without gradients and reading the selected distances in the
+computational graph.
+\end{remark}
+
+Following Moor et al.~\cite{moor2020}, let $A_X$ and $A_Z$ be the distance matrices of a batch in the
+input space and in the latent space of an autoencoder, and $\pi_X$, $\pi_Z$ the edges of
+Proposition~\ref{prop:mst} in each space. The loss
+\[
+  L = \operatorname{MSE}(X, X') + \lambda \Big( \tfrac12 \big\| A_X[\pi_X] - s A_Z[\pi_X] \big\|^2 + \tfrac12 \big\| s A_Z[\pi_Z] - A_X[\pi_Z] \big\|^2 \Big)
+\]
+asks the latent space to keep the edges that shape the input (first term) and not to create
+topological features that the input lacks (second term); $s > 0$ is learned with the network, so that
+only the shape has to match.
+
+We test it on the example of~\cite{moor2020}, scaled down: five spheres of radius 1 in $\mathbb{R}^{21}$, all
+inside a sphere of radius 5, mapped to $\mathbb{R}^2$ by a small autoencoder trained for 60 epochs
+(Figure~\ref{fig:spheres_ae}). With the reconstruction loss alone, 63\% of the points of the small
+spheres land inside the disc of the large sphere. With $\lambda = 0.01$ they all do, which is the nesting
+a faithful picture should show. The price is local: the small spheres touch each other and the
+trustworthiness of the 10 nearest neighbours drops from 0.73 to 0.65, the same trade-off between
+global and local structure that Moor et al.\ report.
+
+\begin{figure}[h]
+  \centering
+  \includegraphics[width=\linewidth]{topological_autoencoder_spheres}
+  \caption{Five small spheres (colors) inside a large one (gray), embedded in the plane by PCA, by an
+  autoencoder, and by an autoencoder with the topological loss.}
+  \label{fig:spheres_ae}
+\end{figure}
+
+\section*{Acknowledgements}
+The first version of the boundary matrix code was written with Elouan Nassih.
+
+\begin{thebibliography}{9}
 \bibitem{chen2011} C.~Chen and M.~Kerber. Persistent homology computation with a twist. In \emph{Proceedings of the
 27th European Workshop on Computational Geometry (EuroCG)}, pages 197-200, 2011.
+\bibitem{edelsbrunner2010} H.~Edelsbrunner and J.~Harer. \emph{Computational Topology: An Introduction}. American
+Mathematical Society, 2010.
+\bibitem{moor2020} M.~Moor, M.~Horn, B.~Rieck and K.~Borgwardt. Topological autoencoders. In \emph{Proceedings of the
+37th International Conference on Machine Learning (ICML)}, 2020.
+\bibitem{zomorodian2005} A.~Zomorodian and G.~Carlsson. Computing persistent homology. \emph{Discrete \&
+Computational Geometry}, 33(2):249-274, 2005.
 \end{thebibliography}
 
 \end{document}

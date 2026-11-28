@@ -1,6 +1,6 @@
 # Topological Data Analysis
 
-Persistent homology written from scratch in Python, then used to ask "what shape is this data?" about surfaces, image collections, 3D meshes and the latent space of an autoencoder. This is the work I did for the topological data analysis course at École polytechnique (INF556, fall 2026).
+Persistent homology written from scratch in Python, then used to ask "what shape is this data?" about surfaces, image collections and 3D meshes, and turned into a loss function that teaches a neural network to keep the shape of its input.
 
 ![Rips filtration of two noisy circles](figures/rips.gif)
 
@@ -8,7 +8,7 @@ Persistent homology written from scratch in Python, then used to ask "what shape
 
 ## Computing barcodes
 
-The core of the repository is `src/persistence`, a small package that computes the barcode of a filtered simplicial complex with no TDA library. Mounir Lbath and I wrote it together, and the report is in [`report/`](report/).
+The core of the repository is `src/persistence`, a small package that computes the barcode of a filtered simplicial complex with no TDA library. Mounir Lbath and I wrote the reduction together. The [report](report/report.pdf) states and proves what the code relies on (why the simplices can be sorted by dimension, termination and cost of the reduction, why the twist is correct, Betti numbers over Z/p) and goes through all the experiments below.
 
 - `boundary.py` builds the boundary matrix with sparse columns: each column is the sorted list of the rows that hold a 1.
 - `reduction.py` does the standard left-to-right reduction over Z/2. It also has the twist variant (Chen and Kerber), which reduces the highest dimension first and clears every column that it knows will become zero. The last function reduces over Z/p: the columns become dicts of coefficients, and cancelling a pivot needs an inverse modulo p.
@@ -22,7 +22,7 @@ The twist is worth it. On filtration B (108161 simplices), the standard reductio
 
 ### Torus or Klein bottle?
 
-The report ends on an open question. Filtrations C and D look like tori: Betti numbers (1, 2, 1), then (1, 1, 0) once the tube fills up. Over Z/2, though, a Klein bottle has the same Betti numbers. Over Z/3 the Klein bottle drops to (1, 1, 0) and the projective plane to (1, 0, 0), which the Z/p reduction confirms on the triangulations:
+Filtrations C and D are given as raw lists of simplices, with no hint of where they come from. They look like tori: Betti numbers (1, 2, 1), then (1, 1, 0) once the tube fills up. Over Z/2, though, a Klein bottle has the same Betti numbers. Over Z/3 the Klein bottle drops to (1, 1, 0) and the projective plane to (1, 0, 0), which the Z/p reduction confirms on the triangulations:
 
 | surface | Z/2 | Z/3 |
 | --- | --- | --- |
@@ -35,6 +35,18 @@ On filtration C, the Z/3 barcode is the same as the Z/2 one. The H2 bar and both
 
 ![Filtration C over Z/2 and Z/3](figures/filtration_c_z2_z3.png)
 
+## Topology in the loss function
+
+An autoencoder that compresses data into 2 dimensions only cares about reconstruction, so nothing stops it from tearing or folding the shape of the data. `src/persistence/topological_loss.py` adds a term that compares the persistence of each batch before and after encoding, following Moor et al. (2020).
+
+Two facts make it work. In dimension 0, the reduction of a Rips filtration is Kruskal's algorithm: the edges that kill a component are those of a minimum spanning tree, and the tests check this against the matrix reduction. And once this pairing is fixed, each death is just the length of one edge, which is differentiable in the coordinates. So the pairing is computed without gradients, and the selected distances are read inside the network's graph. The loss pushes the latent space to keep the edges that hold the input together, and not to create components that the input does not have.
+
+On five small spheres nested in a large one in R^21 (`scripts/topological_autoencoder.py`, 20 seconds on a CPU), a plain autoencoder leaves 37 % of the small-sphere points outside the large sphere. With the topological term, all of them stay inside. The cost is local: the small spheres touch, and the trustworthiness of the 10 nearest neighbours drops from 0.73 to 0.65.
+
+![Nested spheres embedded with and without the topological loss](figures/topological_autoencoder_spheres.png)
+
+`notebooks/topological_autoencoder.ipynb` runs the same idea on Fashion-MNIST, with `torch-topological` for the diagrams. A 0-dimensional term squeezes most points into a narrow band. A 1-dimensional term (loops) with a smaller weight gives the clearest layout of the three models: footwear on one side, clothes on the other, and bags in between.
+
 ## Applications
 
 **Clustering with ToMATo** (`tomato/`). ToMATo estimates a density, follows its gradient on a k-nearest-neighbour graph, and uses the 0-dimensional persistence of the superlevel sets to decide which density peaks are real clusters. A peak whose prominence is below tau is merged into its neighbour. On the test cloud, 10 peaks reduce to 5 clusters.
@@ -45,8 +57,6 @@ On filtration C, the Z/3 barcode is the same as the Z/2 one. The H2 bar and both
 
 **Classifying 3D shapes** (`notebooks/shape_classification.ipynb`). 200 meshes in 10 classes, filtered by the eccentricity of their vertices. The bottleneck distance with 5 nearest neighbours gets 77.5 % test accuracy. An SVM on the sliced Wasserstein kernel, with its parameters picked by cross-validation, gets 80 %. With 40 test shapes, that difference is a single shape.
 
-**A topological autoencoder** (`notebooks/topological_autoencoder.ipynb`). This is a 2D autoencoder on Fashion-MNIST, trained with an extra loss that compares the persistence diagrams of each batch before and after encoding. With the 0-dimensional term, most points get squeezed into a narrow band. The 1-dimensional term with a smaller weight gives the clearest layout of the three models: footwear on one side, clothes on the other, and bags in between.
-
 ## Running it
 
 ```bash
@@ -54,6 +64,7 @@ pip install -r requirements.txt
 pytest
 python simulation/make_animation.py      # about 2 minutes
 python tomato/tomato.py
+python scripts/topological_autoencoder.py   # needs torch
 ```
 
 The notebooks are run from `notebooks/`. `barcodes.ipynb` takes about 2 minutes, mostly for the standard reduction of B.
@@ -63,10 +74,11 @@ Some data is not included. Filtration D (67 MB) and the shape meshes are too lar
 ## Layout
 
 ```
-src/persistence/   boundary matrix, reductions (standard, twist, Z/p), Rips filtration, plots
-tests/             known Betti numbers, comparison with Gudhi
+src/persistence/   boundary matrix, reductions (standard, twist, Z/p), Rips filtration, topological loss
+tests/             known Betti numbers, comparison with Gudhi, MST pairing of the loss
 notebooks/         barcodes, image clouds, shape classification, topological autoencoder
 tomato/            ToMATo clustering and its test data
+scripts/           data preparation and the nested spheres experiment
 simulation/        script for the animation above
-report/            the report on the barcode computation (LaTeX source and PDF)
+report/            definitions, propositions and proofs, with all the experiments (LaTeX and PDF)
 ```
