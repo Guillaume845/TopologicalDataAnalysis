@@ -16,6 +16,16 @@ Persistent homology written from scratch in Python, and five problems where it g
 | Which class does this 3D mesh belong to? | persistence diagrams as features | 80 % accuracy, 10 classes | `notebooks/shape_classification.ipynb` |
 | Can a neural network keep the shape of its data? | a topological term in the loss | better global layout, at a local cost | `notebooks/topological_vae.ipynb` |
 
+## A few definitions
+
+A **simplicial complex** is a set of vertices, edges, triangles, tetrahedra and so on, closed under taking faces. A **filtration** adds them one at a time: each simplex $\sigma$ gets a value $f(\sigma)$, with $f(\sigma) \le f(\tau)$ whenever $\sigma$ is a face of $\tau$, so that $K_t = \{\sigma : f(\sigma) \le t\}$ is a complex for every $t$.
+
+The **Betti number** $\beta_k$ counts the independent $k$-dimensional holes: $\beta_0$ the connected components, $\beta_1$ the loops, $\beta_2$ the cavities. It is the dimension of the homology group $H_k(K; \mathbb{F})$, which depends on the field of coefficients $\mathbb{F}$ (here $\mathbb{Z}/2$ or $\mathbb{Z}/3$).
+
+As $t$ grows, holes appear and get filled. The **barcode** records each hole as an interval $[b, d)$: it is born at $t = b$ and dies at $t = d$. Long bars are features of the data, short bars are noise. It is computed by writing the boundary matrix $B$ (column $j$ lists the faces of the $j$-th simplex) and reducing it by column additions until no two columns end on the same row. Each pair (last row $i$, column $j$) is then the bar $[f(\sigma_i), f(\sigma_j))$.
+
+For a point cloud $X$, the **Rips filtration** contains every set of points $\sigma \subseteq X$, with value its diameter $f(\sigma) = \max_{x, y \in \sigma} \lVert x - y \rVert$. At scale $t$, points closer than $t$ are linked, which is what the animation above shows.
+
 ## The engine
 
 `src/persistence` computes barcodes with no TDA library. Mounir Lbath and I wrote the reduction together.
@@ -75,9 +85,16 @@ The tests check the Betti numbers of spheres, balls and four surfaces over Z/2 a
 
 **Question.** An autoencoder that compresses images into 2 dimensions only tries to reconstruct them. Nothing stops it from tearing apart groups that are close, or gluing groups that are far. Can we add the missing constraint to the loss?
 
-**Idea.** In dimension 0, the persistence pairs of a Rips filtration are the edges of a minimum spanning tree: the skeleton that holds the batch together. Once these edges are chosen, each bar is just the length of one edge, which can be differentiated. The topological loss of Moor et al. (2020) asks the latent space to keep the lengths of the input's skeleton, and not to create a skeleton of its own. The pairing comes from this repository's code, and a test checks it against the matrix reduction.
+**Idea.** In dimension 0, the persistence pairs of a Rips filtration are the edges of a minimum spanning tree: the skeleton that holds the batch together. Once these edges are chosen, each bar is just the length of one edge, which can be differentiated. The topological loss of Moor et al. (2020) asks the latent space to keep the lengths of the input's skeleton, and not to create a skeleton of its own. For a batch $X$ with latent codes $Z$, distance matrices $A_X$, $A_Z$ and spanning tree edges $\pi_X$, $\pi_Z$:
 
-**Answer, on a variational autoencoder** (Fashion-MNIST, 2D latent space, three seeds). We add 0.3 times the topological loss to the usual VAE loss (the negative ELBO):
+$$L_{\text{topo}} = \tfrac12 \lVert A_X[\pi_X] - A_Z[\pi_X] \rVert^2 + \tfrac12 \lVert A_Z[\pi_Z] - A_X[\pi_Z] \rVert^2.$$
+ The pairing comes from this repository's code, and a test checks it against the matrix reduction.
+
+**Answer, on a variational autoencoder** (Fashion-MNIST, 2D latent space, three seeds). The usual VAE loss is the negative ELBO, a reconstruction term plus a term that keeps the codes close to a standard Gaussian. We train with
+
+$$L = \underbrace{-\mathbb{E}_{q(z \mid x)}[\log p(x \mid z)] + \mathrm{KL}\big(q(z \mid x) \,\Vert\, \mathcal{N}(0, I)\big)}_{-\mathrm{ELBO}} + 0.3 \, L_{\text{topo}}(x, \mu(x)),$$
+
+where $\mu(x)$ is the mean of the code of $x$:
 
 | test set | VAE loss | VAE loss + topological loss |
 | --- | --- | --- |
