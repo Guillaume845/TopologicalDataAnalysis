@@ -36,7 +36,8 @@ implementation relies on (the order of the simplices, termination, complexity, c
 twist), check the code on spaces with known homology, and use it to identify the shape of four
 unknown filtrations. Changing the coefficient field from $\Z/2$ to $\Z/3$ settles one question that
 $\Z/2$ leaves open: one of these filtrations is a torus and not a Klein bottle. Finally, the
-0-dimensional persistence of a Rips filtration is used as a differentiable loss for an autoencoder.
+0-dimensional persistence of a Rips filtration is used as a differentiable loss for autoencoders, including a
+variational autoencoder on Fashion-MNIST.
 The code is written in Python with no TDA library.
 \end{abstract}
 
@@ -366,6 +367,40 @@ global and local structure that Moor et al.\ report.
   \caption{Five small spheres (colors) inside a large one (gray), embedded in the plane by PCA, by an
   autoencoder, and by an autoencoder with the topological loss.}
   \label{fig:spheres_ae}
+\end{figure}
+
+\paragraph{A variational autoencoder.} The same term can be added to the loss of a VAE trained on
+Fashion-MNIST with a 2-dimensional latent space (15\,000 training images, 10 epochs), between each
+batch of images and the means of their latent codes: $L = -\mathrm{ELBO} + 0.3\, L_{\mathrm{topo}}$.
+Table~\ref{tab:vae} compares it to the ELBO alone on 2\,000 test images over three seeds. The
+Spearman correlation between pairwise distances in pixel space and in the latent space rises from
+0.754 to 0.795, with a spread across seeds much smaller than the gap. With the ELBO alone, shoes and
+clothes form two islands separated by an empty region, while with the topological term the latent
+space is a single connected cloud ordered from shoes to bags to tops (Figure~\ref{fig:vae}). The local scores and the reconstruction get worse, which is again the trade-off between global and local
+structure.
+
+\begin{table}[h]
+  \centering
+  \begin{tabular}{lcc}
+    \toprule
+    Test set & ELBO & ELBO $+ \; 0.3\, L_{\mathrm{topo}}$ \\
+    \midrule
+    Distance correlation & $0.754 \pm 0.007$ & $\mathbf{0.795 \pm 0.002}$ \\
+    Reconstruction (binary cross-entropy) & $\mathbf{260.6 \pm 0.7}$ & $271.2 \pm 0.9$ \\
+    5-NN accuracy on the latent means & $\mathbf{0.638 \pm 0.006}$ & $0.577 \pm 0.005$ \\
+    Trustworthiness (10 neighbours) & $\mathbf{0.956 \pm 0.001}$ & $0.930 \pm 0.002$ \\
+    \bottomrule
+  \end{tabular}
+  \caption{VAE on Fashion-MNIST, mean and standard deviation over three seeds.}
+  \label{tab:vae}
+\end{table}
+
+\begin{figure}[h]
+  \centering
+  \includegraphics[width=\linewidth]{topological_vae_latent}
+  \caption{Latent means of the test images for a VAE trained with the ELBO (left) and with the ELBO plus
+  the topological loss (right).}
+  \label{fig:vae}
 \end{figure}
 
 \section*{Acknowledgements}

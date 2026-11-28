@@ -45,7 +45,22 @@ On five small spheres nested in a large one in R^21 (`scripts/topological_autoen
 
 ![Nested spheres embedded with and without the topological loss](figures/topological_autoencoder_spheres.png)
 
-`notebooks/topological_autoencoder.ipynb` runs the same idea on Fashion-MNIST, with `torch-topological` for the diagrams. A 0-dimensional term squeezes most points into a narrow band. A 1-dimensional term (loops) with a smaller weight gives the clearest layout of the three models: footwear on one side, clothes on the other, and bags in between.
+### A VAE with a better-shaped latent space
+
+`notebooks/topological_vae.ipynb` applies the loss to a variational autoencoder on Fashion-MNIST, with a 2D latent space (15000 training images, about a minute per model on a CPU). The usual loss is the negative ELBO. We add 0.3 times the topological loss between each batch of images and the means of their latent codes, and compare over three seeds:
+
+| test set | ELBO | ELBO + topological loss |
+| --- | --- | --- |
+| distance correlation (pixels vs latent) | 0.754 ± 0.007 | **0.795 ± 0.002** |
+| reconstruction (binary cross-entropy) | **261 ± 1** | 271 ± 1 |
+| 5-NN accuracy on the latent codes | **0.64** | 0.58 |
+| trustworthiness, 10 neighbours | **0.956** | 0.930 |
+
+The topological term gives a latent space whose global layout follows the images better. With the ELBO alone, shoes and clothes form two islands with an empty strip in between, and the decoder fills that strip with faint, blurry images. With the topological term the latent space is one connected cloud, ordered from shoes to bags to tops, with trousers on the side. The price is paid locally: reconstruction and nearest-neighbour classification get worse. So the term helps when the layout of the latent space matters, for visualization or for interpolating between groups, and not when the codes feed a classifier.
+
+![Latent space of a VAE with and without the topological loss](figures/topological_vae_latent.png)
+
+`notebooks/topological_autoencoder.ipynb` runs a plain autoencoder on Fashion-MNIST, with `torch-topological` for the diagrams. A 0-dimensional term squeezes most points into a narrow band. A 1-dimensional term (loops) with a smaller weight gives the clearest layout of the three models: footwear on one side, clothes on the other, and bags in between.
 
 ## Applications
 
@@ -67,7 +82,7 @@ python tomato/tomato.py
 python scripts/topological_autoencoder.py   # needs torch
 ```
 
-The notebooks are run from `notebooks/`. `barcodes.ipynb` takes about 2 minutes, mostly for the standard reduction of B.
+The notebooks are run from `notebooks/`. `barcodes.ipynb` takes about 2 minutes, mostly for the standard reduction of B, and `topological_vae.ipynb` about 4 minutes.
 
 Some data is not included. Filtration D (67 MB) and the shape meshes are too large to store here. The raw COIL-20 images (363 MB) are not stored either. `scripts/prepare_image_clouds.py` reduces them to `data/image_clouds.npz` (distance matrices, MDS embedding, thumbnails). Fashion-MNIST is downloaded by `torchvision`.
 
@@ -76,7 +91,7 @@ Some data is not included. Filtration D (67 MB) and the shape meshes are too lar
 ```
 src/persistence/   boundary matrix, reductions (standard, twist, Z/p), Rips filtration, topological loss
 tests/             known Betti numbers, comparison with Gudhi, MST pairing of the loss
-notebooks/         barcodes, image clouds, shape classification, topological autoencoder
+notebooks/         barcodes, image clouds, shape classification, topological autoencoder and VAE
 tomato/            ToMATo clustering and its test data
 scripts/           data preparation and the nested spheres experiment
 simulation/        script for the animation above
